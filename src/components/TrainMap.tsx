@@ -32,18 +32,27 @@ const OPENRAILWAYMAP_ATTRIBUTION =
   '<a href="https://www.openstreetmap.org/copyright">&copy; OpenStreetMap contributors</a>, Style: <a href="https://creativecommons.org/licenses/by-sa/2.0/">CC-BY-SA 2.0</a> <a href="https://www.openrailwaymap.org/">OpenRailwayMap</a> and OpenStreetMap';
 
 /** First GPS fix after load only — later updates must not fight panning. */
-function CenterOnFirstUserFix({ coords }: { coords: UserCoords | null }) {
+function CenterOnFirstUserFix({
+  coords,
+  enabled,
+  onCentered,
+}: {
+  coords: UserCoords | null;
+  enabled: boolean;
+  onCentered: () => void;
+}) {
   const map = useMap();
   const centered = useRef(false);
 
   useEffect(() => {
-    if (centered.current || !coords) return;
+    if (!enabled || centered.current || !coords) return;
     if (!Number.isFinite(coords.lat) || !Number.isFinite(coords.lon)) return;
     centered.current = true;
+    onCentered();
     map.flyTo([coords.lat, coords.lon], zoomForUserLocation(map.getZoom()), {
       duration: 0.75,
     });
-  }, [coords, map]);
+  }, [coords, enabled, map, onCentered]);
 
   return null;
 }
@@ -263,6 +272,8 @@ type TrainMapProps = {
   showDisruptions: boolean;
   userLocation: UserCoords | null;
   locationError: string | null;
+  centerOnUser: boolean;
+  onUserCentered: () => void;
   onSelect: (train: ParsedTrain) => void;
   onDeselect: () => void;
 };
@@ -276,6 +287,8 @@ export function TrainMap({
   showDisruptions,
   userLocation,
   locationError,
+  centerOnUser,
+  onUserCentered,
   onSelect,
   onDeselect,
 }: TrainMapProps) {
@@ -307,7 +320,11 @@ export function TrainMap({
         coords={userLocation}
         locationError={userLocation ? null : locationError}
       />
-      <CenterOnFirstUserFix coords={userLocation} />
+      <CenterOnFirstUserFix
+        coords={userLocation}
+        enabled={centerOnUser}
+        onCentered={onUserCentered}
+      />
       <FocusTrain request={focusRequest} trains={trains} />
       <MapBackgroundClick
         enabled={selectedId != null}

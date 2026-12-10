@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusOverlay } from "./components/StatusOverlay";
-import { TimetablePanel } from "./components/TimetablePanel";
+import { TimetableMapLink, TimetablePage } from "./components/TimetablePage";
 import { TrainMap, type TrainFocusRequest } from "./components/TrainMap";
 import { TrainPanel } from "./components/TrainPanel";
+import { useAppRoute } from "./hooks/useAppRoute";
 import { useDisruptions } from "./hooks/useDisruptions";
 import { useFavouriteStations } from "./hooks/useFavouriteStations";
 import { useOperatorMemory } from "./hooks/useOperatorMemory";
@@ -23,8 +24,18 @@ import {
   saveStoredFilters,
 } from "./lib/filterStorage";
 import { groupDisruptionsByStation } from "./lib/disruptionStations";
+import { trainMapPath } from "./lib/route";
+import { matchTrainOnMap } from "./lib/stationBoard";
+
+const MISSING_TRAIN_NOTICE = "Tåget syns inte på kartan just nu";
+const FILTER_BYPASS_NOTICE = "Visas även om filtret döljer det.";
 
 export default function App() {
+  const { route, navigate } = useAppRoute();
+  const trainQuery = route.view === "map" ? route.train : null;
+  const trainAt = route.view === "map" ? route.at : null;
+  const onTimetable = route.view === "timetable";
+
   const { trains, updatedAt, error, loading } = useTrainPositions();
   const {
     bySignature: stationsBySignature,
@@ -32,10 +43,12 @@ export default function App() {
     loading: stationsLoading,
   } = useStations();
   const [selected, setSelected] = useState<ParsedTrain | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [missingTrain, setMissingTrain] = useState(false);
   const [focusRequest, setFocusRequest] = useState<TrainFocusRequest | null>(
     null,
   );
-  const [timetableOpen, setTimetableOpen] = useState(false);
+  const [userCenterDone, setUserCenterDone] = useState(false);
   const { favourites, toggleFavourite } = useFavouriteStations();
   const favouriteSignatures = useMemo(
     () => favourites.map((station) => station.signature),
@@ -45,7 +58,7 @@ export default function App() {
     bySignature: stationBoard,
     loading: boardLoading,
     updatedAt: boardUpdatedAt,
-  } = useStationBoard(favouriteSignatures, timetableOpen);
+  } = useStationBoard(favouriteSignatures, onTimetable);
   const [storedFilters] = useState(() => loadStoredFilters());
   const [numberQuery, setNumberQuery] = useState(storedFilters.numberQuery);
   const [selectedOperators, setSelectedOperators] = useState<Set<string>>(
@@ -108,6 +121,42 @@ export default function App() {
     overlayOpen,
   ]);
 
+  useEffect(() => {
+    document.title = onTimetable ? "Tidtabell · tågkarta" : "tågkarta";
+  }, [onTimetable]);
+
+  useEffect(() => {
+    if (trainQuery) setUserCenterDone(true);
+  }, [trainQuery]);
+
+  useEffect(() => {
+    if (!trainQuery) {
+      setMissingTrain(false);
+      setPinnedId(null);
+      return;
+    }
+    if (loading && updatedAt == null) return;
+
+    const match = matchTrainOnMap(
+      trainsWithOperators,
+      trainQuery,
+      trainAt ?? "",
+    );
+    if (!match) {
+      setPinnedId(null);
+      setSelected(null);
+      setMissingTrain(true);
+      return;
+    }
+
+    setMissingTrain(false);
+    setPinnedId(match.id);
+    setSelected(match);
+    setFocusRequest((prev) =>
+      prev?.id === match.id ? prev : { id: match.id, token: Date.now() },
+    );
+  }, [trainQuery, trainAt, loading, updatedAt, trainsWithOperators]);
+
   const disruptionGroups = useMemo(
     () => groupDisruptionsByStation(disruptions, stationsBySignature),
     [disruptions, stationsBySignature],
@@ -118,32 +167,60 @@ export default function App() {
       (disruptions.length > 0 && stationsError ? stationsError : null)
     : null;
 
+  const pinnedTrain = useMemo(() => {
+    if (!pinnedId) return null;
+    return trainsWithOperators.find((train) => train.id === pinnedId) ?? null;
+  }, [pinnedId, trainsWithOperators]);
+
+  const mapTrains = useMemo(() => {
+    if (!pinnedTrain) return visibleTrains;
+    if (visibleTrains.some((train) => train.id === pinnedTrain.id)) {
+      return visibleTrains;
+    }
+    return [...visibleTrains, pinnedTrain];
+  }, [visibleTrains, pinnedTrain]);
+
+  const outsideFilter =
+    pinnedTrain != null &&
+    !visibleTrains.some((train) => train.id === pinnedTrain.id);
+
   const panelTrain = useMemo(() => {
     if (!selected) return null;
-    return visibleTrains.find((train) => train.id === selected.id) ?? null;
-  }, [selected, visibleTrains]);
+    return trainsWithOperators.find((train) => train.id === selected.id) ?? null;
+  }, [selected, trainsWithOperators]);
 
   useEffect(() => {
-    if (selected && !visibleTrains.some((train) => train.id === selected.id)) {
+    if (!selected) return;
+    if (!trainsWithOperators.some((train) => train.id === selected.id)) {
       setSelected(null);
     }
-  }, [selected, visibleTrains]);
+  }, [selected, trainsWithOperators]);
 
-  const onSelect = useCallback((train: ParsedTrain) => {
-    setSelected(train);
-  }, []);
-
-  const onSelectFromTimetable = useCallback((train: ParsedTrain) => {
-    setSelected(train);
-    setFocusRequest({ id: train.id, token: Date.now() });
-  }, []);
-
-  const onToggleTimetable = useCallback(() => {
-    setTimetableOpen((open) => !open);
-  }, []);
+  const onSelect = useCallback(
+    (train: ParsedTrain) => {
+      setSelected(train);
+      setMissingTrain(false);
+      const sameAsQuery =
+        trainQuery != null &&
+        (train.advertisedTrainNumber === trainQuery ||
+          train.operationalTrainNumber === trainQuery);
+      if (!sameAsQuery) {
+        setPinnedId(null);
+        if (trainQuery) navigate("/", "replace");
+      }
+    },
+    [navigate, trainQuery],
+  );
 
   const onDeselect = useCallback(() => {
     setSelected(null);
+    setPinnedId(null);
+    setMissingTrain(false);
+    if (trainQuery) navigate("/", "replace");
+  }, [navigate, trainQuery]);
+
+  const onUserCentered = useCallback(() => {
+    setUserCenterDone(true);
   }, []);
 
   const onToggleOperator = useCallback((key: string) => {
@@ -160,24 +237,27 @@ export default function App() {
     setSelectedOperators(new Set());
   }, []);
 
-  return (
-    <div className="relative h-full w-full">
-      <TrainMap
-        trains={visibleTrains}
-        selectedId={panelTrain?.id ?? null}
-        showTracks={showTracks}
-        disruptionGroups={disruptionGroups}
-        showDisruptions={showDisruptions}
-        userLocation={userLocation}
-        locationError={locationError}
-        focusRequest={focusRequest}
-        onSelect={onSelect}
-        onDeselect={onDeselect}
-      />
-      <TimetablePanel
-        open={timetableOpen}
-        onToggle={onToggleTimetable}
-        trainPanelOpen={panelTrain != null}
+  const openTimetable = useCallback(() => {
+    setSelected(null);
+    setPinnedId(null);
+    setMissingTrain(false);
+    navigate("/tidtabell");
+  }, [navigate]);
+
+  const openMap = useCallback(() => {
+    navigate("/");
+  }, [navigate]);
+
+  const openTrainOnMap = useCallback(
+    (trainNumber: string, advertisedIso: string) => {
+      navigate(trainMapPath(trainNumber, advertisedIso));
+    },
+    [navigate],
+  );
+
+  if (onTimetable) {
+    return (
+      <TimetablePage
         favourites={favourites}
         onToggleFavourite={toggleFavourite}
         stationsBySignature={stationsBySignature}
@@ -186,9 +266,43 @@ export default function App() {
         board={stationBoard}
         boardLoading={boardLoading}
         boardUpdatedAt={boardUpdatedAt}
-        trains={visibleTrains}
-        onSelectTrain={onSelectFromTimetable}
+        onBack={openMap}
+        onOpenTrain={openTrainOnMap}
       />
+    );
+  }
+
+  const showMissing =
+    trainQuery != null && missingTrain && !(loading && updatedAt == null);
+
+  return (
+    <div className="relative h-full w-full">
+      <TrainMap
+        trains={mapTrains}
+        selectedId={panelTrain?.id ?? null}
+        showTracks={showTracks}
+        disruptionGroups={disruptionGroups}
+        showDisruptions={showDisruptions}
+        userLocation={userLocation}
+        locationError={locationError}
+        centerOnUser={!userCenterDone && !trainQuery}
+        onUserCentered={onUserCentered}
+        focusRequest={focusRequest}
+        onSelect={onSelect}
+        onDeselect={onDeselect}
+      />
+      <TimetableMapLink
+        trainPanelOpen={panelTrain != null}
+        onNavigate={openTimetable}
+      />
+      {showMissing ? (
+        <p
+          role="status"
+          className="absolute bottom-28 left-14 right-28 z-[1000] m-0 rounded-[10px] bg-white/95 px-3 py-2 text-center text-sm text-gray-900 shadow-[0_1px_8px_rgba(17,24,39,0.18)]"
+        >
+          {MISSING_TRAIN_NOTICE}
+        </p>
+      ) : null}
       <StatusOverlay
         filteredCount={visibleTrains.length}
         totalCount={trainsWithOperators.length}
@@ -219,6 +333,7 @@ export default function App() {
           notFound={notFound}
           error={detailsError}
           onClose={onDeselect}
+          notice={outsideFilter ? FILTER_BYPASS_NOTICE : null}
         />
       ) : null}
     </div>

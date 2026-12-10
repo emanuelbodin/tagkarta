@@ -20,6 +20,7 @@ type TrainPanelProps = {
   notFound: boolean;
   error: string | null;
   onClose: () => void;
+  notice?: string | null;
 };
 
 export function TrainPanel({
@@ -29,6 +30,7 @@ export function TrainPanel({
   notFound,
   error,
   onClose,
+  notice,
 }: TrainPanelProps) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const rows = useMemo(
@@ -88,6 +90,9 @@ export function TrainPanel({
           ) : null}
           {route ? (
             <p className="mt-0.5 mb-0 text-sm text-gray-700">{route}</p>
+          ) : null}
+          {notice ? (
+            <p className="mt-1 mb-0 text-xs text-gray-600">{notice}</p>
           ) : null}
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
             {canceled ? (
