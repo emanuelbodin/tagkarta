@@ -223,9 +223,41 @@ function DisruptionMarkers({
   );
 }
 
+export type TrainFocusRequest = {
+  id: string;
+  token: number;
+};
+
+function FocusTrain({
+  request,
+  trains,
+}: {
+  request: TrainFocusRequest | null;
+  trains: ParsedTrain[];
+}) {
+  const map = useMap();
+  const seen = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!request || seen.current === request.token) return;
+    const train = trains.find((item) => item.id === request.id);
+    if (!train) {
+      if (trains.length > 0) seen.current = request.token;
+      return;
+    }
+    seen.current = request.token;
+    map.flyTo([train.lat, train.lon], Math.max(map.getZoom(), 10), {
+      duration: 0.75,
+    });
+  }, [request, trains, map]);
+
+  return null;
+}
+
 type TrainMapProps = {
   trains: ParsedTrain[];
   selectedId: string | null;
+  focusRequest: TrainFocusRequest | null;
   showTracks: boolean;
   disruptionGroups: StationDisruptionGroup[];
   showDisruptions: boolean;
@@ -238,6 +270,7 @@ type TrainMapProps = {
 export function TrainMap({
   trains,
   selectedId,
+  focusRequest,
   showTracks,
   disruptionGroups,
   showDisruptions,
@@ -275,6 +308,7 @@ export function TrainMap({
         locationError={userLocation ? null : locationError}
       />
       <CenterOnFirstUserFix coords={userLocation} />
+      <FocusTrain request={focusRequest} trains={trains} />
       <MapBackgroundClick
         enabled={selectedId != null}
         ignoreNextClick={ignoreNextMapClick}
