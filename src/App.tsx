@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { StatusOverlay } from "./components/StatusOverlay";
-import { TrainMap } from "./components/TrainMap";
+import { TimetablePanel } from "./components/TimetablePanel";
+import { TrainMap, type TrainFocusRequest } from "./components/TrainMap";
 import { TrainPanel } from "./components/TrainPanel";
 import { useDisruptions } from "./hooks/useDisruptions";
+import { useFavouriteStations } from "./hooks/useFavouriteStations";
 import { useOperatorMemory } from "./hooks/useOperatorMemory";
+import { useStationBoard } from "./hooks/useStationBoard";
 import { useStations } from "./hooks/useStations";
 import { useTrainDetails } from "./hooks/useTrainDetails";
 import { useTrainPositions } from "./hooks/useTrainPositions";
@@ -23,9 +26,26 @@ import { groupDisruptionsByStation } from "./lib/disruptionStations";
 
 export default function App() {
   const { trains, updatedAt, error, loading } = useTrainPositions();
-  const { bySignature: stationsBySignature, error: stationsError } =
-    useStations();
+  const {
+    bySignature: stationsBySignature,
+    error: stationsError,
+    loading: stationsLoading,
+  } = useStations();
   const [selected, setSelected] = useState<ParsedTrain | null>(null);
+  const [focusRequest, setFocusRequest] = useState<TrainFocusRequest | null>(
+    null,
+  );
+  const [timetableOpen, setTimetableOpen] = useState(false);
+  const { favourites, toggleFavourite } = useFavouriteStations();
+  const favouriteSignatures = useMemo(
+    () => favourites.map((station) => station.signature),
+    [favourites],
+  );
+  const {
+    bySignature: stationBoard,
+    loading: boardLoading,
+    updatedAt: boardUpdatedAt,
+  } = useStationBoard(favouriteSignatures, timetableOpen);
   const [storedFilters] = useState(() => loadStoredFilters());
   const [numberQuery, setNumberQuery] = useState(storedFilters.numberQuery);
   const [selectedOperators, setSelectedOperators] = useState<Set<string>>(
@@ -113,6 +133,15 @@ export default function App() {
     setSelected(train);
   }, []);
 
+  const onSelectFromTimetable = useCallback((train: ParsedTrain) => {
+    setSelected(train);
+    setFocusRequest({ id: train.id, token: Date.now() });
+  }, []);
+
+  const onToggleTimetable = useCallback(() => {
+    setTimetableOpen((open) => !open);
+  }, []);
+
   const onDeselect = useCallback(() => {
     setSelected(null);
   }, []);
@@ -141,8 +170,24 @@ export default function App() {
         showDisruptions={showDisruptions}
         userLocation={userLocation}
         locationError={locationError}
+        focusRequest={focusRequest}
         onSelect={onSelect}
         onDeselect={onDeselect}
+      />
+      <TimetablePanel
+        open={timetableOpen}
+        onToggle={onToggleTimetable}
+        trainPanelOpen={panelTrain != null}
+        favourites={favourites}
+        onToggleFavourite={toggleFavourite}
+        stationsBySignature={stationsBySignature}
+        stationsLoading={stationsLoading}
+        stationsError={stationsError}
+        board={stationBoard}
+        boardLoading={boardLoading}
+        boardUpdatedAt={boardUpdatedAt}
+        trains={visibleTrains}
+        onSelectTrain={onSelectFromTimetable}
       />
       <StatusOverlay
         filteredCount={visibleTrains.length}

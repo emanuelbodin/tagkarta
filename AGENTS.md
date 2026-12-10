@@ -44,15 +44,22 @@ src/hooks/useOperatorMemory.ts
 src/hooks/useStations.ts
 src/hooks/useDisruptions.ts  # poll 60s
 src/hooks/useUserLocation.ts # watchPosition; no map pan on first fix
+src/hooks/useFavouriteStations.ts # localStorage station favourites
+src/hooks/useStationBoard.ts # departures/arrivals only while the panel is open
 src/components/TrainMap.tsx  # OSM + OpenRailwayMap overlay, DivIcon markers
 src/components/TrainPanel.tsx
+src/components/TimetablePanel.tsx # favourite-station board
 src/components/StatusOverlay.tsx # compact overlay; title is sr-only
 src/components/TrackLegend.tsx   # OpenRailwayMap standard-style swatches
 src/components/DisruptionPopup.tsx
 src/api/stations.ts          # GET /api/stations, geometry.WGS84
+src/api/announcements.ts     # GET /api/stations/:signature/departures|arrivals
 src/api/disruptions.ts       # GET /api/disruptions (500-safe)
 src/lib/filters.ts           # client-side number + operator matching
 src/lib/filterStorage.ts     # localStorage restore for overlay filters and fold state
+src/lib/favouriteStations.ts # localStorage restore for starred stations
+src/lib/stationSearch.ts     # client-side station search for the board
+src/lib/stationBoard.ts      # sort, grace window, signature → name
 src/lib/timetable.ts         # collapse noisy stops into one row per station
 src/lib/operator.ts          # short codes, disc colors, Commons logo paths
 src/lib/heading.ts            # client-side bearing from successive positions
@@ -98,7 +105,9 @@ Dev paths: `/api/...` via the Vite proxy. Prod: absolute Railway URLs (`import.m
 
 - `GET /api/disruptions` — JSON **array** of `{ id, header?, description?, reason?, startTime?, endTime?, modifiedTime?, stations?: [{ signature, name? }], trains?: string[] }`. Empty list is `[]`. Optional `?station=` is not used in v1 (fetch the national list). HTTP 500 / network / parse errors must not crash the train map: empty disruption layer + short Swedish overlay note. Never fake disruptions.
 
-- `GET /api/stations` — JSON array `{ locationName, locationSignature, geometry.WGS84 }`. Fetch **once** and index by `locationSignature`. Place disruption markers only at signatures with parseable POINT geometry. Do not N+1 `GET /api/stations/:sig`.
+- `GET /api/stations` — JSON array `{ locationName, locationSignature, geometry.WGS84 }`. Fetch **once** and index by `locationSignature`. Place disruption markers only at signatures with parseable POINT geometry. Do not N+1 `GET /api/stations/:sig`. The same index names stations in the timetable and powers its search.
+
+- `GET /api/stations/:signature/departures` and `GET /api/stations/:signature/arrivals` — JSON arrays of announcements (`activityType` `Avgang` / `Ankomst`, `advertisedTimeAtLocation`, `estimatedTimeAtLocation`, `advertisedTrainIdent`, `toLocation`, `viaToLocation`, `trackAtLocation`, `canceled`, `operator`, `deviation`, …). Always send `from` and `to` (ISO-8601 bounds on `AdvertisedTimeAtLocation`); without them the payload is several MB across multiple days. Use about 15 minutes back and 3 hours ahead. `toLocation[].locationName` and `viaToLocation[].locationName` are station **signatures** — map them through the station index. `fromName` on these rows is the announcement's own station, not the journey origin. `fromLocation` is not in the current payload; show an origin only when that field is present. Fetch only for favourite stations and only while the timetable panel is open. Do not let a board error blank the train map.
 
 - Later / not v1: SSE `GET /api/positions/stream`, `GET /api/trains/:id/position`. Do not implement unless asked.
 
@@ -111,6 +120,7 @@ Dev paths: `/api/...` via the Vite proxy. Prod: absolute Railway URLs (`import.m
 - Railway tracks: OpenRailwayMap `standard` tiles as a Leaflet overlay on OSM (default on, overlay toggle “Spår”). Compact “Teckenförklaring” next to Spår recreates the standard-style legend in HTML/CSS (collapsed by default; hide when Spår is off). Do not paste a screenshot. Do not fetch Trafikverket geometry or add a rail-network backend.
 - Disruptions: overlay toggle “Störningar” (default on). Poll `GET /api/disruptions` every 60s (trains stay at 3s). Amber warning markers at affected stations; one marker per station, popup lists events. 500-safe. Do not N+1 station lookups.
 - User location: `navigator.geolocation.watchPosition` in `useUserLocation`. Blue pulsing “you are here” marker (not a train disc). On the first fix after load, `flyTo` the user once at the locate-control zoom (`USER_LOCATION_ZOOM`, station/neighborhood scale). Later fixes must not move the map. Permission denied / unavailable / insecure context: stay on the Sweden overview; no crash; optional overlay note “Kunde inte hämta din position”; trains still load.
+- Station favourites: persist signature and name in `localStorage` (`tagkarta.favouriteStations`, `src/lib/favouriteStations.ts`). Invalid JSON falls back to an empty list. Star and unstar stations in the Tidtabell panel. Do not change overlay folding, map filters, or the 3s position poll for the board. Poll the board about every 45s, and only while that panel is open.
 - Times in the UI: `Europe/Stockholm`.
 - Do not add a backend, React Router (unless a task needs routes), or dummy trains.
 - Prefer small React components and hooks over new frameworks. Keep `npm run build` succeeding.
